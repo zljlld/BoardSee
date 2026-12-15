@@ -42,7 +42,8 @@ fun Feed(vm: Reader, state: LazyStaggeredGridState) {
             else {
                 val (title,sub) = when(vm.tab) {
                     1 -> "还没有收藏" to "点项目卡片右下角的书签，把灵感留在这里。"
-                    2 -> "暂无足迹" to "最近看过的项目会出现在这里。"
+                    2 -> if(vm.keepHistory) "暂无足迹" to "最近看过的项目会出现在这里。"
+                        else "已暂停记录足迹" to "可在「设置」中重新开启。"
                     else -> if(vm.error) "未能加载项目" to "请检查网络，或稍后再试。"
                         else "没有找到相关项目" to "试试其他关键词或分类。"
                 }

@@ -90,7 +90,7 @@ internal fun <T> request(url: String, read: (HttpURLConnection) -> T): T {
         connection.connectTimeout = 9000
         connection.readTimeout = 15000
         connection.useCaches = !url.startsWith(SITE)
-        connection.setRequestProperty("User-Agent", "BoardSee/1.2 (Android; public project reader)")
+        connection.setRequestProperty("User-Agent", "BoardSee/" + BuildConfig.VERSION_NAME + " (Android; public project reader)")
         connection.setRequestProperty("Referer", "$SITE/explore")
         if (connection.responseCode == 404) throw java.io.FileNotFoundException()
         if (connection.responseCode != 200) throw IOException("HTTP " + connection.responseCode)
@@ -133,6 +133,13 @@ class Reader(app: Application) : AndroidViewModel(app) {
     var single by mutableStateOf(prefs.getBoolean("single", false))
     var saved by mutableStateOf(read("saved"))
     var recent by mutableStateOf(read("recent"))
+    var keepHistory by mutableStateOf(prefs.getBoolean("keepHistory",true))
+        private set
+
+    fun changeHistory(enabled: Boolean) {
+        keepHistory = enabled
+        prefs.edit().putBoolean("keepHistory",enabled).apply()
+    }
     var page by mutableIntStateOf(0)
     var tab by mutableIntStateOf(0)
     var selected by mutableStateOf<Project?>(null)
@@ -267,6 +274,7 @@ class Reader(app: Application) : AndroidViewModel(app) {
         selected = p
     }
     private fun rememberPost(p: Project) {
+        if (!keepHistory) return
         recent = (listOf(p) + recent.filterNot { it.id == p.id }).take(120)
         save("recent", recent)
     }

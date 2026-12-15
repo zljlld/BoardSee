@@ -1,8 +1,8 @@
-# 板见 1.2
+# 板见 1.3
 
 一个非官方的立创开源广场 Android 阅读器。无需账号和自建服务器，直接读取 https://oshwhub.com/explore 所用的公开项目列表和详情。
 
-[下载最新版 APK](https://github.com/zljlld/BoardSee/releases/latest)
+[下载最新版 APK](https://github.com/zljlld/BoardSee/releases/latest) · [历史版本](https://github.com/zljlld/BoardSee/releases) · [反馈问题](https://github.com/zljlld/BoardSee/issues)
 
 ![双列瀑布流、单列大图和项目详情](docs/preview.jpg)
 
@@ -16,6 +16,14 @@
 - 详情底栏的「评论」打开公开评论面板，可展开回复和加载下一页。发表评论、登录、工程文件和原始排版请点「查看原项目」。
 - 点正文里的哔哩哔哩视频链接时，优先请求手机上的哔哩哔哩客户端打开。若客户端未安装或系统不支持该跳转，将尝试用系统默认方式打开网页。
 - 关注、收藏和足迹仅存本机，与网站账号独立。足迹最多记录最近 120 个项目，可在足迹页清空。卸载应用会清除本地数据。
+
+## 设置与手动更新
+
+点底部「设置」或「发现」页左上角的板见图标，查看当前版本、切换单双列、控制剪贴板识别和足迹记录。关闭记录会保留已有足迹，清空足迹需要再次确认。页面底部提供 GitHub 项目主页、历史版本、问题反馈和开源广场入口。
+
+**只有点「检查更新」才会查询 GitHub 最新正式版。** 启动、进入设置、切回前台和后台运行均不会触发检查，没有更新弹窗。发现新版本时，页面会展开更新说明。点「下载 APK」后由外部应用处理下载，也可以点「查看发布页」。连接失败时可手动重试。
+
+1.2 及更早的版本请先从 GitHub 发布页手动下载并覆盖安装。后续发布使用 `v主版本.次版本.修订号` 标签、GitHub Release 正文和同一签名的 `BoardSee-版本号.apk` 附件。草稿和预发布版不参与检查。
 
 ## 剪贴板打开项目
 
@@ -34,6 +42,7 @@
 调试包位于 app/build/outputs/apk/debug/app-debug.apk。调试版应用 ID 带 .debug 后缀，可以与正式版同时安装。正式包用 :app:assembleRelease 构建后需自行签名，私钥不在源码中。更新已有正式安装时需要相同签名和更高的 versionCode。
 
 - MainActivity.kt 包含导航、搜索、专题和布局切换。
+- Settings.kt 提供设置界面、隐私说明及外部链接。Updates.kt 只在按下检查按钮时访问 GitHub Releases 公共接口，在本机按数字逐段比较版本号。无需登录，应用不含 GitHub 令牌。
 - Feed.kt 包含卡片、自动分页、刷新和异常页面。
 - Projects.kt 包含请求、字段映射、图片缓存和本地存储。
 - ProjectLinks.kt 提取站内项目路径，并通过公开页面和项目详情核对项目编号与发布状态。

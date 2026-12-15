@@ -142,13 +142,14 @@ fun Brand() {
 @Composable
 fun Home(vm: Reader) {
     var searching by remember { mutableStateOf(false) }
-    var about by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    val ctx = LocalContext.current
-    val labels = listOf("发现","收藏","足迹","关注")
+    val labels = listOf("发现","收藏","足迹","关注","设置")
     val states = labels.map { androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState() }
+    val settingsScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
-    val top = { scope.launch { states[vm.tab].scrollToItem(0) } }
+    val top = { scope.launch {
+        if (vm.tab==4) settingsScroll.scrollTo(0) else states[vm.tab].scrollToItem(0)
+    } }
     val q = vm.query
     fun change(next: Query) {
         vm.filter(next)
@@ -169,7 +170,7 @@ fun Home(vm: Reader) {
             } else {
                 Row(Modifier.fillMaxWidth().height(56.dp).padding(start=15.dp,end=6.dp),
                     verticalAlignment=Alignment.CenterVertically) {
-                    Box(Modifier.clickable { about=true }) { Brand() }
+                    Box(Modifier.clickable(onClickLabel="打开设置") { vm.tab=4 }) { Brand() }
                     Spacer(Modifier.weight(1f))
                     sorts.keys.forEach { title ->
                         val active = title == q.sort
@@ -220,6 +221,9 @@ fun Home(vm: Reader) {
                 }
                 ViewMode(vm)
             }
+        } else if (vm.tab == 4) {
+            Text("设置",Modifier.fillMaxWidth().padding(horizontal=17.dp,vertical=14.dp),
+                fontSize=22.sp,fontWeight=FontWeight.Bold)
         } else if (vm.tab == 3) {
             Row(Modifier.fillMaxWidth().height(58.dp).padding(start=17.dp,end=6.dp),
                 verticalAlignment=Alignment.CenterVertically) {
@@ -239,17 +243,22 @@ fun Home(vm: Reader) {
             }
         }
         Box(Modifier.weight(1f).background(Mist)) {
-            if (vm.tab==3) FollowingPage(vm,states[3]) else Feed(vm, states[vm.tab])
+            when(vm.tab) {
+                4 -> SettingsPage(vm,settingsScroll) { confirm=true }
+                3 -> FollowingPage(vm,states[3])
+                else -> Feed(vm, states[vm.tab])
+            }
         }
         HorizontalDivider(color=Line,thickness=0.6.dp)
         Row(Modifier.fillMaxWidth().height(60.dp)) {
-            listOf(0,3,1,2).forEach { i ->
+            listOf(0,3,1,2,4).forEach { i ->
                 val name = labels[i]
                 val active = vm.tab == i
                 val icon = when(i) {
                     0 -> if(active) Icons.Rounded.Explore else Icons.Outlined.Explore
                     1 -> if(active) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder
                     3 -> if(active) Icons.Rounded.People else Icons.Outlined.PeopleOutline
+                    4 -> if(active) Icons.Rounded.Settings else Icons.Outlined.Settings
                     else -> Icons.Rounded.History
                 }
                 Column(Modifier.weight(1f).fillMaxHeight().clickable {
@@ -263,19 +272,6 @@ fun Home(vm: Reader) {
             }
         }
     }
-    if (about) AlertDialog(onDismissRequest={about=false},title={ Brand() },text={
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("板见 1.2  ·  非官方阅读器")
-            Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text("自动打开剪贴板项目", Modifier.weight(1f), fontWeight=FontWeight.Bold)
-                Switch(checked=vm.autoOpen,onCheckedChange=vm::setClipboardEnabled)
-            }
-            Text("仅在前台识别立创项目链接。只向原站请求项目路径，不保存剪贴板原文。",color=Muted,fontSize=13.sp)
-            HorizontalDivider(Modifier.padding(vertical=14.dp),color=Line)
-            Text("项目内容来自嘉立创开源硬件平台，版权和许可归原作者。搜索词会发送到原站。关注、收藏和最近 120 条足迹仅存本机，卸载后清除。")
-        }
-    },confirmButton={ TextButton({about=false;visit(ctx,"$SITE/explore")}) { Text("打开开源广场") } },
-        dismissButton={ TextButton({about=false}) { Text("关闭") } })
     if (confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("清空浏览足迹？")},
         text={Text("已收藏的项目会保留。")},confirmButton={
             TextButton({vm.clearHistory();confirm=false}) { Text("清空") }
