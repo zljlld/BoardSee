@@ -2,6 +2,7 @@ package app.banjian.reader
 
 import android.os.Bundle
 import android.content.Intent
+import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
@@ -51,10 +52,55 @@ fun visit(context: Context, url: String) {
 }
 
 class MainActivity: ComponentActivity() {
+    private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
+    private lateinit var vm: Reader
+    private var active = false
+    private val onCopy = ClipboardManager.OnPrimaryClipChangedListener { checkClipboard() }
+
+    override fun onResume() {
+        super.onResume()
+        active = true
+        clipboard.addPrimaryClipChangedListener(onCopy)
+        checkClipboard()
+    }
+
+    override fun onPause() {
+        active = false
+        clipboard.removePrimaryClipChangedListener(onCopy)
+        vm.cancelLink()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) checkClipboard()
+    }
+
+    private fun checkClipboard() {
+        if (!active || !hasWindowFocus() || !vm.autoOpen) return
+        try {
+            val description = clipboard.primaryClipDescription ?: return
+            val stamp = description.timestamp
+            if (vm.alreadyHandled(stamp)) return
+            if (description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) {
+                vm.handleLink(null,stamp)
+                return
+            }
+            // 只读取直接提供的文字或网址，不访问剪贴板内的文件和内容提供器。
+            val clip = clipboard.primaryClip ?: return
+            if (clip.itemCount == 0) return
+            val item = clip.getItemAt(0)
+            val text = item.text ?: item.uri?.toString().orEmpty()
+            vm.handleLink(projectPath(text), stamp)
+        } catch (_: SecurityException) {
+            // 部分系统允许用户单独拒绝剪贴板访问，保留正常浏览功能。
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val vm = ViewModelProvider(this)[Reader::class.java]
+        vm = ViewModelProvider(this)[Reader::class.java]
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary=Green, onSurface=Ink, surface=White,
                 surfaceContainerHigh=White, background=White, onBackground=Ink)) {
@@ -62,6 +108,10 @@ class MainActivity: ComponentActivity() {
                     Box(Modifier.fillMaxSize().background(White).safeDrawingPadding()) {
                         Home(vm)
                         vm.selected?.let { project -> key(project.id) { Article(vm,project) } }
+                        if (vm.resolving) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            BackHandler { vm.cancelLink() }
+                        }
                     }
                 }
             }
@@ -202,7 +252,16 @@ fun Home(vm: Reader) {
         }
     }
     if (about) AlertDialog(onDismissRequest={about=false},title={ Brand() },text={
-        Text("板见 1.0  ·  非官方阅读器\n\n项目内容来自嘉立创开源硬件平台，版权和许可归原作者。搜索词会发送到原站。收藏和最近 120 条足迹仅存本机，卸载后清除。")
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("板见 1.1  ·  非官方阅读器")
+            Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text("自动打开剪贴板项目", Modifier.weight(1f), fontWeight=FontWeight.Bold)
+                Switch(checked=vm.autoOpen,onCheckedChange=vm::setClipboardEnabled)
+            }
+            Text("仅在前台识别立创项目链接。只向原站请求项目路径，不保存剪贴板原文。",color=Muted,fontSize=13.sp)
+            HorizontalDivider(Modifier.padding(vertical=14.dp),color=Line)
+            Text("项目内容来自嘉立创开源硬件平台，版权和许可归原作者。搜索词会发送到原站。收藏和最近 120 条足迹仅存本机，卸载后清除。")
+        }
     },confirmButton={ TextButton({about=false;visit(ctx,"$SITE/explore")}) { Text("打开开源广场") } },
         dismissButton={ TextButton({about=false}) { Text("关闭") } })
     if (confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("清空浏览足迹？")},

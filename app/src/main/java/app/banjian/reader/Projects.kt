@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.LruCache
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.compose.runtime.*
@@ -81,14 +82,15 @@ data class Query(val sort: String = "推荐", val topic: String = "全部", val 
     }
 }
 
-private fun <T> request(url: String, read: (HttpURLConnection) -> T): T {
+internal fun <T> request(url: String, read: (HttpURLConnection) -> T): T {
     val connection = URL(url).openConnection() as HttpURLConnection
     return try {
         connection.connectTimeout = 9000
         connection.readTimeout = 15000
         connection.useCaches = !url.startsWith(SITE)
-        connection.setRequestProperty("User-Agent", "BoardSee/1.0 (Android; public project reader)")
+        connection.setRequestProperty("User-Agent", "BoardSee/1.1 (Android; public project reader)")
         connection.setRequestProperty("Referer", "$SITE/explore")
+        if (connection.responseCode == 404) throw java.io.FileNotFoundException()
         if (connection.responseCode != 200) throw IOException("HTTP " + connection.responseCode)
         read(connection)
     } finally { connection.disconnect() }
@@ -132,6 +134,15 @@ class Reader(app: Application) : AndroidViewModel(app) {
     var page by mutableIntStateOf(0)
     var tab by mutableIntStateOf(0)
     var selected by mutableStateOf<Project?>(null)
+    var autoOpen by mutableStateOf(prefs.getBoolean("autoOpen", true))
+        private set
+    var resolving by mutableStateOf(false)
+        private set
+    private var linkJob: Job? = null
+    private var lastStamp = prefs.getLong("openedClipAt",0)
+    private var pendingStamp = 0L
+    private var lastPath: String? = null
+    private var linkedDetail: JSONObject? = null
     var query by mutableStateOf(Query())
     var feed by mutableStateOf(read("home"))
     var loading by mutableStateOf(false)
@@ -156,10 +167,80 @@ class Reader(app: Application) : AndroidViewModel(app) {
         saved = if (saved.any { it.id == p.id }) saved.filterNot { it.id == p.id } else listOf(p) + saved
         save("saved", saved)
     }
+    fun setClipboardEnabled(enabled: Boolean) {
+        autoOpen = enabled
+        prefs.edit().putBoolean("autoOpen",enabled).apply()
+        if (!enabled) cancelLink()
+    }
+
+    fun alreadyHandled(stamp: Long) = stamp > 0 && (stamp == lastStamp || stamp == pendingStamp)
+
+    fun cancelLink() {
+        linkJob?.cancel()
+        pendingStamp = 0L
+        resolving = false
+    }
+
+    fun handleLink(path: String?, stamp: Long) {
+        if (!autoOpen || alreadyHandled(stamp)) return
+        if (stamp == 0L && path == lastPath) return
+        cancelLink()
+        if (path == null) {
+            // 非项目内容仅在内存中记住本次复制时间，避免窗口切换时反复读取。
+            lastStamp = stamp
+            lastPath = null
+            return
+        }
+        val current = selected
+        val cached = sequenceOf(feed,saved,recent).flatten().firstOrNull { it.link == "$SITE/$path" }
+        fun accept() {
+            lastPath = path
+            lastStamp = stamp
+            if (stamp > 0) prefs.edit().putLong("openedClipAt",stamp).apply()
+        }
+        if (cached != null) {
+            accept()
+            if (current?.id != cached.id) open(cached)
+            return
+        }
+        resolving = true
+        pendingStamp = stamp
+        linkJob = viewModelScope.launch {
+            try {
+                val data = lookupProject(path)
+                if (selected !== current) return@launch
+                accept()
+                if (data != null) {
+                    val project = Project(data)
+                    if (current?.id != project.id) show(project,data)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                Toast.makeText(getApplication(), "暂时无法打开项目，请稍后重试", Toast.LENGTH_SHORT).show()
+            } finally {
+                if (isActive) {
+                    pendingStamp = 0L
+                    resolving = false
+                }
+            }
+        }
+    }
+
     fun open(p: Project) {
+        cancelLink()
+        show(p,null)
+    }
+    private fun show(p: Project, detail: JSONObject?) {
+        linkedDetail = detail
         recent = (listOf(p) + recent.filterNot { it.id == p.id }).take(120)
         save("recent", recent)
         selected = p
+    }
+    fun takeDetail(p: Project): JSONObject? {
+        val data = linkedDetail
+        linkedDetail = null
+        return data?.takeIf { it.str("uuid") == p.id }
     }
     fun clearHistory() {
         recent = emptyList()

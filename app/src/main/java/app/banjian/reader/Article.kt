@@ -126,7 +126,7 @@ fun Article(vm: Reader,p: Project) {
     BackHandler { vm.selected=null }
     var page by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(p.id) {
-        val data = try { result("$SITE/api/project/" + p.id) }
+        val data = try { vm.takeDetail(p) ?: result("$SITE/api/project/" + p.id) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { null }
         page = withContext(Dispatchers.Default) { document(p,data) }
