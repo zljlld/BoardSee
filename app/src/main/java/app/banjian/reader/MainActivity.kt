@@ -107,7 +107,9 @@ class MainActivity: ComponentActivity() {
                 CompositionLocalProvider(LocalContentColor provides Ink) {
                     Box(Modifier.fillMaxSize().background(White).safeDrawingPadding()) {
                         Home(vm)
-                        vm.selected?.let { project -> key(project.id) { Article(vm,project) } }
+                        vm.selected?.let { project -> key(project.id) { Article(vm,project) { vm.selected=null } } }
+                        vm.profile?.let { author -> key(author.id) { AuthorPage(vm,author) } }
+                        vm.profilePost?.let { project -> key(project.id) { Article(vm,project) { vm.profilePost=null } } }
                         if (vm.resolving) {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
                             BackHandler { vm.cancelLink() }
@@ -143,7 +145,7 @@ fun Home(vm: Reader) {
     var about by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
-    val labels = listOf("发现","收藏","足迹")
+    val labels = listOf("发现","收藏","足迹","关注")
     val states = labels.map { androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState() }
     val scope = rememberCoroutineScope()
     val top = { scope.launch { states[vm.tab].scrollToItem(0) } }
@@ -218,6 +220,14 @@ fun Home(vm: Reader) {
                 }
                 ViewMode(vm)
             }
+        } else if (vm.tab == 3) {
+            Row(Modifier.fillMaxWidth().height(58.dp).padding(start=17.dp,end=6.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                Text("关注",fontSize=22.sp,fontWeight=FontWeight.Bold)
+                Text("  " + vm.following.size, fontSize=15.sp,color=Muted)
+                Spacer(Modifier.weight(1f))
+                ViewMode(vm)
+            }
         } else {
             Row(Modifier.fillMaxWidth().height(62.dp).padding(start=17.dp,end=6.dp),
                 verticalAlignment=Alignment.CenterVertically) {
@@ -229,15 +239,17 @@ fun Home(vm: Reader) {
             }
         }
         Box(Modifier.weight(1f).background(Mist)) {
-            Feed(vm, states[vm.tab])
+            if (vm.tab==3) FollowingPage(vm,states[3]) else Feed(vm, states[vm.tab])
         }
         HorizontalDivider(color=Line,thickness=0.6.dp)
         Row(Modifier.fillMaxWidth().height(60.dp)) {
-            labels.forEachIndexed { i, name ->
+            listOf(0,3,1,2).forEach { i ->
+                val name = labels[i]
                 val active = vm.tab == i
                 val icon = when(i) {
                     0 -> if(active) Icons.Rounded.Explore else Icons.Outlined.Explore
                     1 -> if(active) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder
+                    3 -> if(active) Icons.Rounded.People else Icons.Outlined.PeopleOutline
                     else -> Icons.Rounded.History
                 }
                 Column(Modifier.weight(1f).fillMaxHeight().clickable {
@@ -253,14 +265,14 @@ fun Home(vm: Reader) {
     }
     if (about) AlertDialog(onDismissRequest={about=false},title={ Brand() },text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("板见 1.1  ·  非官方阅读器")
+            Text("板见 1.2  ·  非官方阅读器")
             Row(Modifier.fillMaxWidth().padding(top=12.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text("自动打开剪贴板项目", Modifier.weight(1f), fontWeight=FontWeight.Bold)
                 Switch(checked=vm.autoOpen,onCheckedChange=vm::setClipboardEnabled)
             }
             Text("仅在前台识别立创项目链接。只向原站请求项目路径，不保存剪贴板原文。",color=Muted,fontSize=13.sp)
             HorizontalDivider(Modifier.padding(vertical=14.dp),color=Line)
-            Text("项目内容来自嘉立创开源硬件平台，版权和许可归原作者。搜索词会发送到原站。收藏和最近 120 条足迹仅存本机，卸载后清除。")
+            Text("项目内容来自嘉立创开源硬件平台，版权和许可归原作者。搜索词会发送到原站。关注、收藏和最近 120 条足迹仅存本机，卸载后清除。")
         }
     },confirmButton={ TextButton({about=false;visit(ctx,"$SITE/explore")}) { Text("打开开源广场") } },
         dismissButton={ TextButton({about=false}) { Text("关闭") } })

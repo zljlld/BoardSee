@@ -87,7 +87,7 @@ fun Feed(vm: Reader, state: LazyStaggeredGridState) {
             }
         }
     }
-    if(online) PullToRefreshBox(isRefreshing=vm.refreshing,onRefresh={vm.fetch(true)},
+    if(online) PullToRefreshBox(isRefreshing=vm.refreshing,onRefresh={vm.fetch(first=true,rotate=true)},
         modifier=Modifier.fillMaxSize()) { grid() }
     else grid()
 }

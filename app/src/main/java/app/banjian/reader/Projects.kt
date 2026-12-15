@@ -54,7 +54,9 @@ class Project(json: JSONObject) {
     val author = owner.str("nickname").ifBlank { owner.str("username").ifBlank { "开源作者" } }
     val avatar = imageUrl(owner.str("avatar"), 96)
     val intro = json.str("introduction").trim()
-    val date = json.str("oshwhub_publish_at").take(10)
+    val published = json.str("oshwhub_publish_at")
+    val date = published.take(10)
+    val creator = creatorOf(owner)
     private val counts = json.optJSONObject("count") ?: JSONObject()
     val views = counts.optInt("views")
     val likes = counts.optInt("like")
@@ -64,7 +66,7 @@ class Project(json: JSONObject) {
     val record = JSONObject().apply {
         for (key in listOf("uuid","path","thumb","name","introduction","oshwhub_publish_at","comments_count"))
             put(key, json.opt(key))
-        put("owner", JSONObject().put("nickname", author).put("avatar", avatar))
+        put("owner", creator?.record() ?: JSONObject().put("nickname", author).put("avatar", avatar))
         put("count", counts)
     }
 }
@@ -88,7 +90,7 @@ internal fun <T> request(url: String, read: (HttpURLConnection) -> T): T {
         connection.connectTimeout = 9000
         connection.readTimeout = 15000
         connection.useCaches = !url.startsWith(SITE)
-        connection.setRequestProperty("User-Agent", "BoardSee/1.1 (Android; public project reader)")
+        connection.setRequestProperty("User-Agent", "BoardSee/1.2 (Android; public project reader)")
         connection.setRequestProperty("Referer", "$SITE/explore")
         if (connection.responseCode == 404) throw java.io.FileNotFoundException()
         if (connection.responseCode != 200) throw IOException("HTTP " + connection.responseCode)
@@ -134,6 +136,32 @@ class Reader(app: Application) : AndroidViewModel(app) {
     var page by mutableIntStateOf(0)
     var tab by mutableIntStateOf(0)
     var selected by mutableStateOf<Project?>(null)
+    var profile by mutableStateOf<Creator?>(null)
+    var profilePost by mutableStateOf<Project?>(null)
+    var following by mutableStateOf(runCatching {
+        val stored = JSONArray(prefs.getString("following","[]"))
+        (0 until stored.length()).mapNotNull { creatorOf(stored.optJSONObject(it)) }
+    }.getOrDefault(emptyList()))
+        private set
+
+    fun follow(author: Creator) {
+        following = if (following.any { it.id == author.id }) following.filterNot { it.id == author.id }
+                    else listOf(author) + following
+        val records = JSONArray()
+        following.forEach { records.put(it.record()) }
+        prefs.edit().putString("following",records.toString()).apply()
+    }
+
+    fun viewAuthor(author: Creator) {
+        profilePost = null
+        profile = author
+    }
+
+    fun openFromProfile(p: Project) {
+        cancelLink()
+        rememberPost(p)
+        profilePost = p
+    }
     var autoOpen by mutableStateOf(prefs.getBoolean("autoOpen", true))
         private set
     var resolving by mutableStateOf(false)
@@ -200,7 +228,7 @@ class Reader(app: Application) : AndroidViewModel(app) {
         }
         if (cached != null) {
             accept()
-            if (current?.id != cached.id) open(cached)
+            if (current?.id != cached.id || profile != null) open(cached)
             return
         }
         resolving = true
@@ -232,10 +260,15 @@ class Reader(app: Application) : AndroidViewModel(app) {
         show(p,null)
     }
     private fun show(p: Project, detail: JSONObject?) {
+        profile = null
+        profilePost = null
         linkedDetail = detail
+        rememberPost(p)
+        selected = p
+    }
+    private fun rememberPost(p: Project) {
         recent = (listOf(p) + recent.filterNot { it.id == p.id }).take(120)
         save("recent", recent)
-        selected = p
     }
     fun takeDetail(p: Project): JSONObject? {
         val data = linkedDetail
@@ -252,28 +285,51 @@ class Reader(app: Application) : AndroidViewModel(app) {
         pending?.cancel()
         query = q
         page = 0
+        lastPage = Int.MAX_VALUE
         feed = if (q == Query()) read("home") else emptyList()
         fetch(first = true)
     }
-    fun fetch(first: Boolean = false) {
+    private var lastPage = Int.MAX_VALUE
+    private var previousBatch = emptySet<String>()
+
+    fun fetch(first: Boolean = false, rotate: Boolean = false) {
         if (!first && (loading || end && !error)) return
         pending?.cancel()
-        val next = if (first) 1 else page + 1
+        val batch = rotate && page > 0
+        val next = if (batch && page < lastPage) page + 1 else if (first) 1 else page + 1
         loading = true
         refreshing = first
         error = false
         pending = viewModelScope.launch {
             try {
-                val response = result(query.url(next))
+                var index = next
+                var response = result(query.url(index))
+                if (batch && index > 1 && response.getJSONArray("lists").length()==0) {
+                    index = 1
+                    response = result(query.url(index))
+                }
                 val items = decodeProjects(response.getJSONArray("lists"))
-                feed = if (next == 1) items else (feed + items).distinctBy { it.id }
-                end = next >= response.optInt("totalPage", Int.MAX_VALUE) || items.isEmpty()
-                page = next
-                if (query == Query() && next == 1) save("home", items)
+                lastPage = response.optInt("totalPage",Int.MAX_VALUE).coerceAtLeast(1)
+                if (first) {
+                    previousBatch = if (batch) feed.takeLast(100).map { it.id }.toSet() else emptySet()
+                    val fresh = items.filterNot { it.id in previousBatch }
+                    feed = when {
+                        !batch -> items
+                        fresh.isNotEmpty() -> fresh
+                        items.size > 1 -> items.drop(1) + items.first()
+                        else -> items
+                    }
+                    if (query == Query()) save("home",feed)
+                } else {
+                    feed = (feed + items.filterNot { it.id in previousBatch }).distinctBy { it.id }
+                }
+                end = index >= lastPage || items.isEmpty()
+                page = index
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (e: Exception) {
                 error = true
+                if (rotate) Toast.makeText(getApplication(),"刷新失败，已保留当前内容",Toast.LENGTH_SHORT).show()
             } finally {
                 if (isActive) { loading = false; refreshing = false }
             }
