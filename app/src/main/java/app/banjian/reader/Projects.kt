@@ -125,7 +125,9 @@ suspend fun photo(url: String): Bitmap? {
 }
 
 internal sealed interface Screen {
-    class Post(val project: Project, var detail: JSONObject? = null): Screen
+    class Post(val project: Project, var detail: JSONObject? = null): Screen {
+        var section by mutableStateOf("正文")
+    }
     class Profile(val creator: Creator): Screen
 }
 
@@ -159,7 +161,9 @@ class Reader(app: Application) : AndroidViewModel(app) {
 
     fun back() {
         cancelLink()
-        if (screens.isNotEmpty()) screens.removeAt(screens.lastIndex)
+        val post = screens.lastOrNull() as? Screen.Post
+        if (post != null && post.section != "正文") post.section = "正文"
+        else if (screens.isNotEmpty()) screens.removeAt(screens.lastIndex)
     }
 
     private fun push(screen: Screen) {

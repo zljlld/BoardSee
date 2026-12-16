@@ -142,11 +142,29 @@ internal fun Article(vm: Reader,screen: Screen.Post) {
     val context = LocalContext.current
     var creator by remember { mutableStateOf(p.creator) }
     var comments by remember { mutableStateOf(false) }
+    var detail by remember { mutableStateOf<JSONObject?>(null) }
+    var previews by remember { mutableStateOf(emptyList<Drawing>()) }
+    var failed by remember { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
+    val schScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val pcbScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val selected = screen.section
+    LaunchedEffect(detail,retry) {
+        val data = detail ?: return@LaunchedEffect
+        failed = false
+        try {
+            previews = withContext(Dispatchers.Default) { drawings(data) }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+        if (previews.none { it.kind == screen.section }) screen.section = "正文"
+        if (!failed) detail = null
+    }
     var page by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(p.id) {
         val data = try { screen.detail.also { screen.detail = null } ?: result("$SITE/api/project/" + p.id) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { null }
+        detail=data
         creator=creatorOf(data?.optJSONObject("owner")) ?: creator
         page = withContext(Dispatchers.Default) { document(p,data) }
     }
@@ -172,6 +190,8 @@ internal fun Article(vm: Reader,screen: Screen.Post) {
                 context.startActivity(Intent.createChooser(share,"分享项目"))
             }
         }
+        if (previews.isNotEmpty()) DrawingTabs(previews,selected) { screen.section=it }
+        if (failed) TextButton({ retry++ },Modifier.fillMaxWidth()) { Text("图纸加载失败，点此重试") }
         Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center) {
             val html = page
             if(html==null) CircularProgressIndicator(Modifier.size(28.dp),strokeWidth=3.dp)
@@ -196,7 +216,12 @@ internal fun Article(vm: Reader,screen: Screen.Post) {
                     }
                     loadDataWithBaseURL("https://reader.invalid/",html,"text/html","utf-8",null)
                 }
-            },onRelease={it.destroy()})
+            },onRelease={it.destroy()},update={ view ->
+                view.visibility = if (selected == "正文") android.view.View.VISIBLE else android.view.View.INVISIBLE
+            })
+            if (selected != "正文" && previews.isNotEmpty()) key(selected) {
+                DrawingList(previews.filter { it.kind == selected },if (selected == "PCB") pcbScroll else schScroll)
+            }
         }
         HorizontalDivider(color=Line)
         Row(Modifier.fillMaxWidth().height(66.dp).padding(horizontal=12.dp),
