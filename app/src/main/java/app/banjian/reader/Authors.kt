@@ -1,6 +1,5 @@
 package app.banjian.reader
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -65,7 +64,6 @@ private fun WorkGrid(vm:Reader,state:LazyStaggeredGridState,posts:List<Project>,
 
 @Composable
 fun AuthorPage(vm:Reader,author:Creator) {
-    BackHandler { vm.profile=null }
     val state=rememberLazyStaggeredGridState()
     var posts by remember { mutableStateOf(emptyList<Project>()) }
     var page by remember { mutableIntStateOf(1) }
@@ -89,7 +87,7 @@ fun AuthorPage(vm:Reader,author:Creator) {
     }
     Column(Modifier.fillMaxSize().background(White)) {
         Row(Modifier.fillMaxWidth().height(54.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
-            Tool(Icons.AutoMirrored.Rounded.ArrowBack,"返回") { vm.profile=null }
+            Tool(Icons.AutoMirrored.Rounded.ArrowBack,"返回") { vm.back() }
             Text(if(author.team) "团队主页" else "作者主页",fontWeight=FontWeight.Bold,fontSize=17.sp)
             Spacer(Modifier.weight(1f))
             ViewMode(vm)
@@ -104,7 +102,7 @@ fun AuthorPage(vm:Reader,author:Creator) {
             FollowButton(vm,author)
         }
         Text("公开作品"+if(total>=0) "  $total" else "",Modifier.padding(18.dp,10.dp),fontWeight=FontWeight.Bold)
-        WorkGrid(vm,state,posts,vm::openFromProfile) {
+        WorkGrid(vm,state,posts,vm::open) {
             when {
                 failed -> TextButton({retry++}) { Text("加载失败，点此重试") }
                 loading -> CircularProgressIndicator(Modifier.size(24.dp),strokeWidth=2.dp)

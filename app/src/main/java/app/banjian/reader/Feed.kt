@@ -45,6 +45,7 @@ fun Feed(vm: Reader, state: LazyStaggeredGridState) {
                     2 -> if(vm.keepHistory) "暂无足迹" to "最近看过的项目会出现在这里。"
                         else "已暂停记录足迹" to "可在「设置」中重新开启。"
                     else -> if(vm.error) "未能加载项目" to "请检查网络，或稍后再试。"
+                        else if (vm.query == Query()) "暂时没有新推荐" to "稍后再试，或切换到最新和高赞看看。"
                         else "没有找到相关项目" to "试试其他关键词或分类。"
                 }
                 Icon(when(vm.tab) {
@@ -55,9 +56,9 @@ fun Feed(vm: Reader, state: LazyStaggeredGridState) {
                 Text(title,Modifier.padding(top=16.dp),fontSize=19.sp,fontWeight=FontWeight.Bold)
                 Text(sub,Modifier.padding(top=8.dp,bottom=18.dp),fontSize=14.sp,color=Muted)
                 Button(onClick={
-                    if(online && vm.error) vm.fetch(true)
+                    if(online && (vm.error || vm.query == Query())) vm.fetch(true)
                     else { vm.tab=0;vm.filter(Query()) }
-                }) { Text(if(online && vm.error) "重试" else "逛逛广场") }
+                }) { Text(if(online && (vm.error || vm.query == Query())) "重试" else "逛逛广场") }
                 if(online && vm.error) TextButton({visit(ctx,"$SITE/explore")}) { Text("在浏览器打开广场") }
             }
         }

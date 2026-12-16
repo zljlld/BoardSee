@@ -3,12 +3,10 @@ package app.banjian.reader
 import android.content.Intent
 import android.webkit.*
 import android.text.TextUtils
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,7 +27,7 @@ private val tags = setOf("p","div","br","h1","h2","h3","h4","h5","strong","b","i
     "blockquote","pre","code","ul","ol","li","table","tr","th","td","hr","sub","sup","u","s")
 private val element = Regex("""(?is)<(/?)([a-z][a-z0-9]*)\b([^>]*)>""")
 private val attribute = Regex("""(?i)\b(src|href)\s*=\s*["']([^"']+)["']""")
-private val markdown = Regex("""(!?)\[([^\]\n]*)\]\((https?://[^)\s]+|//[^)\s]+)\)""")
+private val markdown = Regex("""(!?)\[([^\]\n]*)\]\((https?://[^)\s]+|/[^)\s]+)\)""")
 
 private fun pic(src:String): String {
     val url = imageUrl(src, 1080)
@@ -44,11 +42,18 @@ private fun anchor(href: String): String {
     return if(url.startsWith("https://") || url.startsWith("http://")) "<a href=\"" + esc(url) + "\">" else "<a>"
 }
 private val plainBili=Regex("""(?i)https?://(?:(?:[a-z0-9-]+\.)*bilibili\.com|b23\.tv)/[a-z0-9_./?&=%+#~-]+""")
-private fun linkVideos(html:String):String {
+private val plainProject = Regex("""(?i)(?<![a-z0-9_.@=/?&:%-])https?://(?:www\.)?oshwhub\.com/[a-z0-9_.-]+/[a-z0-9_.-]+/?(?![a-z0-9_./-])""")
+private fun linkText(html:String):String {
     // 只处理标签之间的裸链接，跳过作者已经写好的链接和代码块。
     val parts=Regex("""(?is)<a\b[^>]*>.*?</a>|<pre>.*?</pre>|<code>.*?</code>|<[^>]*>|[^<]+|<""")
     return parts.replace(html) { part ->
-        if(part.value.startsWith("<")) part.value else plainBili.replace(part.value) {
+        if(part.value.startsWith("<")) return@replace part.value
+        val linked = plainProject.replace(part.value) { match ->
+            val url = match.value.trimEnd('.')
+            if (articlePath(url) == null) match.value
+            else anchor(url) + url + "</a>" + match.value.drop(url.length)
+        }
+        plainBili.replace(linked) {
             anchor(it.value.replace("&amp;","&"))+"在哔哩哔哩观看 ↗</a>"
         }
     }
@@ -99,9 +104,9 @@ private fun document(p:Project,detail: JSONObject?):String {
     val license = detail?.str("license").orEmpty()
     val content = detail?.str("content").orEmpty().take(900000)
     val article = when {
-        detail == null -> "<p>正文暂时加载失败，请点击下方按钮查看原项目。</p>"
+        detail == null -> "<p>正文暂时加载失败，可复制项目链接后在浏览器查看。</p>"
         content.isBlank() -> "<p>更多工程资料请到原站查看。</p>"
-        else -> linkVideos(body(content,detail.str("text_editor_type")=="markdown"))
+        else -> linkText(body(content,detail.str("text_editor_type")=="markdown"))
     }
     // 正文一开始就有项目照片时，省去重复的封面。
     val startsWithImage = Regex("""^\s*(?:<(?:div|p|br)>\s*)*<img """).containsMatchIn(article)
@@ -132,14 +137,14 @@ private fun document(p:Project,detail: JSONObject?):String {
 }
 
 @Composable
-fun Article(vm: Reader,p: Project,back:()->Unit) {
+internal fun Article(vm: Reader,screen: Screen.Post) {
+    val p = screen.project
     val context = LocalContext.current
-    BackHandler { back() }
     var creator by remember { mutableStateOf(p.creator) }
     var comments by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(p.id) {
-        val data = try { vm.takeDetail(p) ?: result("$SITE/api/project/" + p.id) }
+        val data = try { screen.detail.also { screen.detail = null } ?: result("$SITE/api/project/" + p.id) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { null }
         creator=creatorOf(data?.optJSONObject("owner")) ?: creator
@@ -148,7 +153,7 @@ fun Article(vm: Reader,p: Project,back:()->Unit) {
     Column(Modifier.fillMaxSize().background(White)) {
         Row(Modifier.fillMaxWidth().height(55.dp).padding(horizontal=5.dp),
             verticalAlignment=Alignment.CenterVertically) {
-            Tool(Icons.AutoMirrored.Rounded.ArrowBack,"返回",onClick=back)
+            Tool(Icons.AutoMirrored.Rounded.ArrowBack,"返回",onClick=vm::back)
             Row(Modifier.weight(1f).fillMaxHeight().clickable {
                 val author = creator
                 if (author!=null) vm.viewAuthor(author)
@@ -181,7 +186,11 @@ fun Article(vm: Reader,p: Project,back:()->Unit) {
                     }
                     webViewClient=object: WebViewClient() {
                         override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean {
-                            if(request.isForMainFrame && request.hasGesture()) openArticleUrl(ctx,request.url.toString())
+                            if (request.isForMainFrame && request.hasGesture()) {
+                                val url = request.url.toString()
+                                val path = articlePath(url)
+                                if (path != null) vm.openPath(path) else openArticleUrl(ctx,url)
+                            }
                             return true
                         }
                     }
@@ -200,10 +209,10 @@ fun Article(vm: Reader,p: Project,back:()->Unit) {
                 Text("  评论 "+compact(p.comments),fontSize=14.sp)
             }
             Spacer(Modifier.weight(1f))
-            Button({visit(context,p.link)}) {
-                Text("查看原项目",fontSize=15.sp)
+            Button({vm.copyProject(p)},contentPadding=PaddingValues(horizontal=16.dp)) {
+                Text("复制项目链接",fontSize=14.sp)
                 Spacer(Modifier.width(6.dp))
-                Icon(Icons.AutoMirrored.Outlined.OpenInNew,null,Modifier.size(17.dp))
+                Icon(Icons.Outlined.ContentCopy,null,Modifier.size(17.dp))
             }
         }
     }

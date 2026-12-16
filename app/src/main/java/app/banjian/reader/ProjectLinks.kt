@@ -21,6 +21,12 @@ internal fun projectPath(text: CharSequence): String? {
     return null
 }
 
+internal fun articlePath(url: String): String? {
+    val base = url.substringBefore('?').substringBefore('#')
+    if (!linkPattern.matches(base)) return null
+    return projectPath(base)
+}
+
 private val pageId = Regex("""&quot;projectid&quot;:&quot;([a-fA-F0-9]{32})&quot;""")
 private val dataId = Regex(""""data":\{"uuid":"([a-fA-F0-9]{32})"""")
 

@@ -83,11 +83,11 @@ fun SettingsPage(vm:Reader,scroll:ScrollState,clearHistory:()->Unit) {
                 "仅在前台识别链接，不保存原文",vm.autoOpen,vm::setClipboardEnabled)
         }
         Group("隐私与数据") {
-            SwitchRow(Icons.Outlined.History,"记录浏览足迹","仅在本机保留最近 120 条",vm.keepHistory,vm::changeHistory)
+            SwitchRow(Icons.Outlined.History,"记录浏览足迹","本机保留 120 条足迹和最近推荐的项目编号",vm.keepHistory,vm::changeHistory)
             Rule()
             Option(Icons.Outlined.DeleteOutline,"清空浏览足迹",modifier=Modifier.clickable(
-                enabled=vm.recent.isNotEmpty(),onClick=clearHistory)) {
-                Text(if(vm.recent.isEmpty()) "暂无记录" else "共 "+vm.recent.size+" 条",fontSize=13.sp,color=Muted)
+                enabled=vm.recent.isNotEmpty() || vm.keepHistory,onClick=clearHistory)) {
+                Text(if(vm.recent.isEmpty()) (if(vm.keepHistory) "含推荐记录" else "暂无记录") else "共 "+vm.recent.size+" 条",fontSize=13.sp,color=Muted)
             }
             Rule()
             Option(Icons.Outlined.PrivacyTip,"隐私与内容说明",modifier=Modifier.clickable { privacy=!privacy }) {
@@ -97,7 +97,7 @@ fun SettingsPage(vm:Reader,scroll:ScrollState,clearHistory:()->Unit) {
             if(privacy) Text(
                 "板见是非官方阅读器。项目、图片和评论来自嘉立创开源硬件平台，使用作品请遵守原作者的许可。\n\n"+
                 "浏览时会向原站和图片服务请求内容，搜索词会发送到原站。剪贴板匹配在本机完成，只向原站请求匹配的项目路径。\n\n"+
-                "关注、收藏、足迹和偏好保存在本机，卸载后清除。关闭足迹记录会保留已有足迹。应用没有内置广告或第三方统计。\n\n"+
+                "关注、收藏、足迹和偏好保存在本机，卸载后清除。推荐会参考收藏、关注和近期足迹，并在本机记录最近 1200 个推荐项目编号用于去重。关闭足迹后保留已有足迹，推荐不再使用足迹，去重编号只在本次运行中保留。应用没有内置广告或第三方统计。\n\n"+
                 "点击检查更新时才向 GitHub 查询最新正式版，版本比较在本机完成。打开外部链接后，适用对应服务的隐私规则。",
                 Modifier.padding(start=16.dp,end=16.dp,bottom=18.dp),color=description,fontSize=13.sp,lineHeight=21.sp)
         }

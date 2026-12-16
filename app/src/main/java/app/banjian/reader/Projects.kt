@@ -1,6 +1,8 @@
 package app.banjian.reader
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -122,6 +124,11 @@ suspend fun photo(url: String): Bitmap? {
     }
 }
 
+internal sealed interface Screen {
+    class Post(val project: Project, var detail: JSONObject? = null): Screen
+    class Profile(val creator: Creator): Screen
+}
+
 class Reader(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("reader", 0)
     private fun read(key: String) = runCatching {
@@ -130,6 +137,7 @@ class Reader(app: Application) : AndroidViewModel(app) {
     private fun save(key: String, items: List<Project>) {
         prefs.edit().putString(key, JSONArray().apply { items.forEach { put(it.record) } }.toString()).apply()
     }
+    private val recommendations = Recommendations(prefs)
     var single by mutableStateOf(prefs.getBoolean("single", false))
     var saved by mutableStateOf(read("saved"))
     var recent by mutableStateOf(read("recent"))
@@ -137,14 +145,29 @@ class Reader(app: Application) : AndroidViewModel(app) {
         private set
 
     fun changeHistory(enabled: Boolean) {
+        if (!enabled) {
+            recommendations.reset()
+            prefs.edit().remove("home").apply()
+        }
         keepHistory = enabled
         prefs.edit().putBoolean("keepHistory",enabled).apply()
     }
     var page by mutableIntStateOf(0)
     var tab by mutableIntStateOf(0)
-    var selected by mutableStateOf<Project?>(null)
-    var profile by mutableStateOf<Creator?>(null)
-    var profilePost by mutableStateOf<Project?>(null)
+    internal val screens = mutableStateListOf<Screen>()
+    private val currentPost get() = (screens.lastOrNull() as? Screen.Post)?.project
+
+    fun back() {
+        cancelLink()
+        if (screens.isNotEmpty()) screens.removeAt(screens.lastIndex)
+    }
+
+    private fun push(screen: Screen) {
+        // 保留前几页的 WebView 和阅读位置，限制连续跳转时的内存占用。
+        if (screens.size >= 6) screens.removeAt(0)
+        screens.add(screen)
+    }
+
     var following by mutableStateOf(runCatching {
         val stored = JSONArray(prefs.getString("following","[]"))
         (0 until stored.length()).mapNotNull { creatorOf(stored.optJSONObject(it)) }
@@ -160,14 +183,8 @@ class Reader(app: Application) : AndroidViewModel(app) {
     }
 
     fun viewAuthor(author: Creator) {
-        profilePost = null
-        profile = author
-    }
-
-    fun openFromProfile(p: Project) {
         cancelLink()
-        rememberPost(p)
-        profilePost = p
+        push(Screen.Profile(author))
     }
     var autoOpen by mutableStateOf(prefs.getBoolean("autoOpen", true))
         private set
@@ -177,9 +194,8 @@ class Reader(app: Application) : AndroidViewModel(app) {
     private var lastStamp = prefs.getLong("openedClipAt",0)
     private var pendingStamp = 0L
     private var lastPath: String? = null
-    private var linkedDetail: JSONObject? = null
     var query by mutableStateOf(Query())
-    var feed by mutableStateOf(read("home"))
+    var feed by mutableStateOf(emptyList<Project>())
     var loading by mutableStateOf(false)
     var refreshing by mutableStateOf(false)
     var error by mutableStateOf(false)
@@ -191,6 +207,8 @@ class Reader(app: Application) : AndroidViewModel(app) {
                 android.net.http.HttpResponseCache.install(app.cacheDir.resolve("images"),64L*1024*1024)
             }
         }
+        if (keepHistory) recommendations.migrate(read("home"))
+        else prefs.edit().remove("home").apply()
         fetch(first = true)
     }
 
@@ -216,43 +234,68 @@ class Reader(app: Application) : AndroidViewModel(app) {
         resolving = false
     }
 
+    private fun handled(path: String, stamp: Long) {
+        lastPath = path
+        lastStamp = stamp
+        if (stamp > 0) prefs.edit().putLong("openedClipAt",stamp).apply()
+    }
+
+    fun copyProject(p: Project) {
+        val app = getApplication<Application>()
+        try {
+            val clipboard = app.getSystemService(ClipboardManager::class.java)
+            clipboard.setPrimaryClip(ClipData.newPlainText("项目链接",p.link))
+            handled(p.link.removePrefix("$SITE/"),clipboard.primaryClipDescription?.timestamp ?: 0L)
+            if (android.os.Build.VERSION.SDK_INT < 33)
+                Toast.makeText(app,"已复制项目链接",Toast.LENGTH_SHORT).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(app,"系统未允许复制链接",Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun handleLink(path: String?, stamp: Long) {
-        if (!autoOpen || alreadyHandled(stamp)) return
-        if (stamp == 0L && path == lastPath) return
-        cancelLink()
+        if (!autoOpen || alreadyHandled(stamp) || (stamp == 0L && path == lastPath)) return
         if (path == null) {
-            // 非项目内容仅在内存中记住本次复制时间，避免窗口切换时反复读取。
             lastStamp = stamp
             lastPath = null
             return
         }
-        val current = selected
-        val cached = sequenceOf(feed,saved,recent).flatten().firstOrNull { it.link == "$SITE/$path" }
+        openPath(path,stamp)
+    }
+
+    // 文章点击没有剪贴板时间戳，始终可用，也不改变剪贴板处理状态。
+    fun openPath(path: String, stamp: Long? = null) {
+        cancelLink()
         fun accept() {
-            lastPath = path
-            lastStamp = stamp
-            if (stamp > 0) prefs.edit().putLong("openedClipAt",stamp).apply()
+            if (stamp != null) handled(path,stamp)
         }
+        val url = "$SITE/$path"
+        if (currentPost?.link.equals(url,true)) {
+            accept()
+            return
+        }
+        val cached = sequenceOf(feed,saved,recent).flatten().firstOrNull { it.link.equals(url,true) }
         if (cached != null) {
             accept()
-            if (current?.id != cached.id || profile != null) open(cached)
+            open(cached)
             return
         }
         resolving = true
-        pendingStamp = stamp
+        pendingStamp = stamp ?: 0L
         linkJob = viewModelScope.launch {
             try {
                 val data = lookupProject(path)
-                if (selected !== current) return@launch
                 accept()
                 if (data != null) {
                     val project = Project(data)
-                    if (current?.id != project.id) show(project,data)
+                    if (currentPost?.id != project.id) show(project,data)
+                } else if (stamp == null) {
+                    Toast.makeText(getApplication(),"项目不存在或暂未公开", Toast.LENGTH_SHORT).show()
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                Toast.makeText(getApplication(), "暂时无法打开项目，请稍后重试", Toast.LENGTH_SHORT).show()
+                Toast.makeText(getApplication(),"暂时无法打开项目，请稍后重试", Toast.LENGTH_SHORT).show()
             } finally {
                 if (isActive) {
                     pendingStamp = 0L
@@ -266,24 +309,19 @@ class Reader(app: Application) : AndroidViewModel(app) {
         cancelLink()
         show(p,null)
     }
+
     private fun show(p: Project, detail: JSONObject?) {
-        profile = null
-        profilePost = null
-        linkedDetail = detail
         rememberPost(p)
-        selected = p
+        push(Screen.Post(p,detail))
     }
     private fun rememberPost(p: Project) {
         if (!keepHistory) return
         recent = (listOf(p) + recent.filterNot { it.id == p.id }).take(120)
         save("recent", recent)
     }
-    fun takeDetail(p: Project): JSONObject? {
-        val data = linkedDetail
-        linkedDetail = null
-        return data?.takeIf { it.str("uuid") == p.id }
-    }
     fun clearHistory() {
+        recommendations.reset()
+        prefs.edit().remove("home").apply()
         recent = emptyList()
         save("recent", recent)
     }
@@ -294,7 +332,7 @@ class Reader(app: Application) : AndroidViewModel(app) {
         query = q
         page = 0
         lastPage = Int.MAX_VALUE
-        feed = if (q == Query()) read("home") else emptyList()
+        feed = emptyList()
         fetch(first = true)
     }
     private var lastPage = Int.MAX_VALUE
@@ -310,6 +348,20 @@ class Reader(app: Application) : AndroidViewModel(app) {
         error = false
         pending = viewModelScope.launch {
             try {
+                if (query == Query()) {
+                    val items = recommendations.batch(feed, saved, if (keepHistory) recent else emptyList(),
+                        following, keepHistory)
+                    if (items.isEmpty()) {
+                        end = true
+                        if (feed.isNotEmpty()) Toast.makeText(getApplication(),"暂时没有新推荐，请稍后再试",Toast.LENGTH_SHORT).show()
+                    } else {
+                        page = if (first) 1 else page+1
+                        end = false
+                        feed = if (first) items else feed + items
+                        if (first && keepHistory) save("home",items)
+                    }
+                    return@launch
+                }
                 var index = next
                 var response = result(query.url(index))
                 if (batch && index > 1 && response.getJSONArray("lists").length()==0) {
@@ -327,7 +379,6 @@ class Reader(app: Application) : AndroidViewModel(app) {
                         items.size > 1 -> items.drop(1) + items.first()
                         else -> items
                     }
-                    if (query == Query()) save("home",feed)
                 } else {
                     feed = (feed + items.filterNot { it.id in previousBatch }).distinctBy { it.id }
                 }
@@ -336,6 +387,7 @@ class Reader(app: Application) : AndroidViewModel(app) {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (e: Exception) {
+                if (query == Query() && feed.isEmpty() && keepHistory) feed = read("home")
                 error = true
                 if (rotate) Toast.makeText(getApplication(),"刷新失败，已保留当前内容",Toast.LENGTH_SHORT).show()
             } finally {

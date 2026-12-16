@@ -107,9 +107,15 @@ class MainActivity: ComponentActivity() {
                 CompositionLocalProvider(LocalContentColor provides Ink) {
                     Box(Modifier.fillMaxSize().background(White).safeDrawingPadding()) {
                         Home(vm)
-                        vm.selected?.let { project -> key(project.id) { Article(vm,project) { vm.selected=null } } }
-                        vm.profile?.let { author -> key(author.id) { AuthorPage(vm,author) } }
-                        vm.profilePost?.let { project -> key(project.id) { Article(vm,project) { vm.profilePost=null } } }
+                        vm.screens.forEach { screen ->
+                            key(screen) {
+                                when (screen) {
+                                    is Screen.Post -> Article(vm,screen)
+                                    is Screen.Profile -> AuthorPage(vm,screen.creator)
+                                }
+                            }
+                        }
+                        BackHandler(vm.screens.isNotEmpty()) { vm.back() }
                         if (vm.resolving) {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
                             BackHandler { vm.cancelLink() }
@@ -155,7 +161,7 @@ fun Home(vm: Reader) {
         vm.filter(next)
         top()
     }
-    BackHandler(vm.selected == null && (searching || vm.tab != 0 || q != Query())) {
+    BackHandler(vm.screens.isEmpty() && (searching || vm.tab != 0 || q != Query())) {
         when {
             searching -> searching = false
             vm.tab != 0 -> vm.tab = 0
@@ -273,7 +279,7 @@ fun Home(vm: Reader) {
         }
     }
     if (confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("清空浏览足迹？")},
-        text={Text("已收藏的项目会保留。")},confirmButton={
+        text={Text("同时清除推荐去重记录，保留收藏和关注。")},confirmButton={
             TextButton({vm.clearHistory();confirm=false}) { Text("清空") }
         },dismissButton={ TextButton({confirm=false}) { Text("取消") } })
 }
